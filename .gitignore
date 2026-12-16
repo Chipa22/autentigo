@@ -1,0 +1,27 @@
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### IDE ###
+.idea/
+.vscode/
+.metals/
+.bloop/
+.scala-build/
+metals.sbt
+
+### Scala ###
+.bsp/
+
+### Temporary files ###
+temp/
+
+### Secrets ###
+.env
+jwt-private.pem
+jwt-public.pem
+*.pem
+*.key
+.env.*
+!.env.example
