@@ -26,6 +26,7 @@ final class BasicAuthenticationHandlerImpl[F[_]: Monad](
       email: Email,
       password: String,
   ): F[Option[User]] = (for
+    _ <- OptionT.when[F, Unit](!password.isBlank)(())
     user <- OptionT(repo.getByEmail(email))
     _ <- verifyPassword(user, password)
   yield user).value

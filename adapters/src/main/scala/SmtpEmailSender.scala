@@ -35,8 +35,9 @@ object SmtpEmailSender:
       username: String,
       password: String,
       fromAddress: Email,
+    requireTls: Boolean,
   ): F[EmailSender[F]] =
-    new SmtpEmailSender[F](host, port, username, password, fromAddress).pure[F]
+    new SmtpEmailSender[F](host, port, username, password, fromAddress, requireTls).pure[F]
 
   private final class PasswordAuthenticator(username: String, password: String)
       extends Authenticator:
@@ -51,6 +52,7 @@ private final class SmtpEmailSender[F[_]: Sync](
     username: String,
     password: String,
     fromAddress: Email,
+    requireTls: Boolean,
 ) extends EmailSender[F]:
 
   override def send(to: Email, subject: String, body: String): F[Unit] =
@@ -74,4 +76,9 @@ private final class SmtpEmailSender[F[_]: Sync](
     properties.put("mail.smtp.port", port.value.toString)
     properties.put("mail.smtp.auth", "true")
     properties.put("mail.smtp.starttls.enable", "true")
+    properties.put("mail.smtp.starttls.required", requireTls.toString)
+    properties.put("mail.smtp.ssl.checkserveridentity", "true")
+    properties.put("mail.smtp.connectiontimeout", "5000")
+    properties.put("mail.smtp.timeout", "10000")
+    properties.put("mail.smtp.writetimeout", "10000")
     properties

@@ -15,13 +15,14 @@ import cats.syntax.all.given
  *  @param id user's unique UUID.
  *  @param email unique email.
  *  @param hashedPassword password hash (if user has it).
- *  @param totpSecret secret used to generate and verify password-reset codes.
+ *  @param totpSecret legacy secret rotated for compare-and-swap on password changes.
  */
 final case class User private (
     id: UserId,
     email: Email,
     hashedPassword: Option[String],
     totpSecret: TotpSecret,
+    sessionVersion: Long,
 ):
   /** Copies with validation. */
   def update(
@@ -34,6 +35,7 @@ final case class User private (
     email = email,
     hashedPassword = hashedPassword,
     totpSecret = totpSecret,
+    sessionVersion = sessionVersion,
   )
 
 
@@ -44,7 +46,7 @@ object User:
    *  `None`.
    *  @param id user's UUID.
    *  @param email unique email.
-   *  @param totpSecret secret used to generate and verify password-reset codes.
+   *  @param totpSecret legacy secret rotated for compare-and-swap on password changes.
    *  @return user validation result.
    */
   def create(
@@ -68,12 +70,14 @@ object User:
       email: Email,
       hashedPassword: Option[String],
       totpSecret: TotpSecret,
+      sessionVersion: Long = 0L,
   ): ValidationResult[User] = validateState(
     new User(
       id = id,
       email = email,
       hashedPassword = hashedPassword,
       totpSecret = totpSecret,
+      sessionVersion = sessionVersion,
     ),
   )
 
@@ -85,11 +89,13 @@ object User:
       email: Email,
       hashedPassword: Option[String],
       totpSecret: TotpSecret,
+      sessionVersion: Long,
   ): User = User(
     id = id,
     email = email,
     hashedPassword = hashedPassword,
     totpSecret = totpSecret,
+    sessionVersion = sessionVersion,
   ) match
     case Validated.Valid(a)   => a
     case Validated.Invalid(e) => throw e.head

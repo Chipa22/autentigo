@@ -8,6 +8,8 @@ import org.aulune.commons.errors.ErrorResponse
  *  @tparam F effect type.
  */
 trait UserService[F[_]]:
+  def requestRegistrationCode(request: RequestPasswordResetRequest): F[Either[ErrorResponse, Unit]]
+
   /** Registers a new user.
    *
    *  [[UserServiceError.InvalidUser]] will be returned if registration details

@@ -97,7 +97,6 @@ lazy val adapters = (project in file("adapters"))
     name := "adapters",
     libraryDependencies ++= circeDeps ++ Seq(
       "com.comcast"          %% "ip4s-core"        % ip4sVersion,
-      "com.eatthepath"        % "java-otp"         % javaOtpVersion,
       "com.github.jwt-scala" %% "jwt-circe"        % jwtVersion,
       "com.nimbusds"          % "nimbus-jose-jwt"  % nimbusJoseJwtVersion,
       "org.bouncycastle"      % "bcpkix-jdk18on"   % bouncycastleVersion % Runtime,
@@ -139,7 +138,6 @@ val circeVersion = "0.14.14"
 val doobieVersion = "1.0.0-RC9"
 val ip4sVersion = "3.6.0"
 val jakartaMailVersion = "2.1.3"
-val javaOtpVersion = "1.0.0"
 val jmailVersion = "2.2.2"
 val jwtVersion = "11.0.2"
 val liquibaseVersion = "4.29.2"

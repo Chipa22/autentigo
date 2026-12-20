@@ -14,5 +14,6 @@ import tofu.logging.derivation.masked
  */
 final case class CreateUserRequest(
     @masked(MaskMode.Erase) email: String,
+    @masked(MaskMode.Erase) code: String,
     @masked(MaskMode.Erase) password: String,
 ) derives Loggable

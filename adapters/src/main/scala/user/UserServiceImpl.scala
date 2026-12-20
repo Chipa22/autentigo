@@ -33,7 +33,7 @@ import tofu.logging.Logging
  *  @param hasher password hasher.
  *  @param accessTokenService service used to decode the caller's access token
  *    for the self-only [[getUser]] check.
- *  @param codeService generates and verifies password-reset codes.
+ *  @param codeService generates random codes and password change markers.
  *  @param emailSender sends password-reset codes to users.
  *  @tparam F effect type.
  */
@@ -54,9 +54,12 @@ final class UserServiceImpl[F[_]: {MonadThrow, UUIDGen, Logging.Make}](
       logger
         .info("User creation requested", LogFields.request(request)),
     )
+    _ <- validatePassword(request.password)
     id <- EitherT.right(UUIDGen[F].randomUUID.map(UserId.apply))
     totpSecret <- EitherT.right[ErrorResponse](codeService.generateSecret)
     user <- EitherT.fromEither[F](buildUser(id, totpSecret, request))
+    verified <- EitherT.right[ErrorResponse](verify(user.email, true, request.code))
+    _ <- EitherT.cond[F](verified, (), UserServiceErrorResponses.InvalidCode)
     hashed <- EitherT.right(hasher.hashPassword(request.password))
     withPassword <- EitherT.fromEither[F](
       user
@@ -113,7 +116,7 @@ final class UserServiceImpl[F[_]: {MonadThrow, UUIDGen, Logging.Make}](
       case Some(email) => repo.getByEmail(email)
       case None        => None.pure[F])
     _ <- EitherT.right[ErrorResponse](maybeUser match
-      case Some(user) => issueAndSendCode(user)
+      case Some(user) => issueAndSendCode(user.email, false)
       case None       => ().pure[F])
   yield ()).value.handleErrorWith(handleInternal)
 
@@ -134,13 +137,8 @@ final class UserServiceImpl[F[_]: {MonadThrow, UUIDGen, Logging.Make}](
       repo.getByEmail(email),
       UserServiceErrorResponses.InvalidPasswordReset,
     )
-    code <- EitherT.fromOption(
-      VerificationCode(request.code),
-      UserServiceErrorResponses.InvalidPasswordReset,
-    )
-    valid <- EitherT.right[ErrorResponse](
-      codeService.verifyCode(user.totpSecret, code),
-    )
+    _ <- validatePassword(request.newPassword)
+    valid <- EitherT.right[ErrorResponse](verify(email, false, request.code))
     _ <-
       EitherT.cond[F](valid, (), UserServiceErrorResponses.InvalidPasswordReset)
     newHash <-
@@ -167,16 +165,42 @@ final class UserServiceImpl[F[_]: {MonadThrow, UUIDGen, Logging.Make}](
     )
   yield ()).value.handleErrorWith(handleInternal)
 
-  /** Generates a reset code for `user` and emails it to them. */
-  private def issueAndSendCode(user: User): F[Unit] =
+  private def validatePassword(value: String): EitherT[F, ErrorResponse, Unit] =
+    val size = value.codePointCount(0, value.length)
+    EitherT.cond[F](!value.isBlank && size >= 8 && size <= 128, (),
+      UserServiceErrorResponses.InvalidPassword)
+
+  override def requestRegistrationCode(
+      request: RequestPasswordResetRequest,
+  ): F[Either[ErrorResponse, Unit]] = (for
+    email <- EitherT.fromOption[F](Email(request.email), UserServiceErrorResponses.InvalidCode)
+    existing <- EitherT.right[ErrorResponse](repo.getByEmail(email))
+    _ <- EitherT.right[ErrorResponse](existing.fold(issueAndSendCode(email, true))(_ => ().pure[F]))
+  yield ()).value.handleErrorWith(handleInternal)
+
+  private def issueAndSendCode(email: Email, signup: Boolean): F[Unit] =
     for
-      code <- codeService.generateCode(user.totpSecret)
-      _ <- emailSender.send(
-        user.email,
-        PasswordResetEmail.Subject,
-        PasswordResetEmail.body(code),
-      )
+      code <- codeService.generateCode
+      digest <- hasher.hashPassword(code)
+      issued <- repo.issue(email, signup, digest, codeService.ttlSeconds)
+      _ <- if !issued then ().pure[F]
+           else
+             val send = if signup then
+               emailSender.send(email, "Confirm your email", s"Your registration code is: $code.")
+             else emailSender.send(email, PasswordResetEmail.Subject, PasswordResetEmail.body(code))
+             send.handleErrorWith(e => repo.consume(email, signup, digest) *> e.raiseError[F, Unit])
     yield ()
+
+  private def verify(email: Email, signup: Boolean, raw: String): F[Boolean] =
+    VerificationCode(raw) match
+      case None => false.pure[F]
+      case Some(code) => repo.attemptCode(email, signup).flatMap {
+        case None => false.pure[F]
+        case Some(digest) => hasher.verifyPassword(code, digest).flatMap {
+          case true => repo.consume(email, signup, digest)
+          case false => false.pure[F]
+        }
+      }
 
   /** Makes [[UserInfo]] out of a domain [[User]]. */
   private def toUserInfo(user: User): UserInfo =
@@ -184,7 +208,7 @@ final class UserServiceImpl[F[_]: {MonadThrow, UUIDGen, Logging.Make}](
 
   /** Builds a new user from a registration request.
    *  @param id ID to assign to the new user.
-   *  @param totpSecret secret to use for the new user's password-reset codes.
+   *  @param totpSecret initial password change marker.
    *  @param request registration request.
    */
   private def buildUser(

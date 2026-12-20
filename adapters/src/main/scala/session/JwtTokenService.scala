@@ -118,7 +118,7 @@ final class JwtTokenService[F[_]: {Monad, Clock, Logging.Make}](
   ): RefreshTokenPayload =
     val iat = now.getEpochSecond
     val exp = iat + maxRefreshExp
-    RefreshTokenPayload(iss = issuer, sub = user.id, exp = exp, iat = iat)
+    RefreshTokenPayload(version = user.sessionVersion, iss = issuer, sub = user.id, exp = exp, iat = iat)
 
   private def sign[A: Encoder](payload: A, tokenType: TokenType): TokenString =
     val header = JwtHeader(algo, tokenType.headerValue)
@@ -128,7 +128,7 @@ final class JwtTokenService[F[_]: {Monad, Clock, Logging.Make}](
 
   override def decodeAccessToken(
       token: TokenString,
-  ): F[Option[UserId]] = decodeSubject[AccessTokenPayload](
+  ): F[Option[UserId]] = decodeSubject[AccessTokenPayload, UserId](
     token = token,
     expectedType = TokenType.Access,
     maxExp = maxAccessExp,
@@ -140,14 +140,14 @@ final class JwtTokenService[F[_]: {Monad, Clock, Logging.Make}](
 
   override def decodeRefreshToken(
       token: TokenString,
-  ): F[Option[UserId]] = decodeSubject[RefreshTokenPayload](
+  ): F[Option[(UserId, Long)]] = decodeSubject[RefreshTokenPayload, (UserId, Long)](
     token = token,
     expectedType = TokenType.Refresh,
     maxExp = maxRefreshExp,
     getIss = _.iss,
     getIat = _.iat,
     getExp = _.exp,
-    getSub = _.sub,
+    getSub = p => (p.sub, p.version),
   )
 
   /** Decodes given token's subject, checking its expiration against `maxExp`.
@@ -156,15 +156,15 @@ final class JwtTokenService[F[_]: {Monad, Clock, Logging.Make}](
    *  @param getExp extracts `exp` claim from payload.
    *  @param getSub extracts `sub` claim from payload.
    */
-  private def decodeSubject[Payload: Decoder](
+  private def decodeSubject[Payload: Decoder, A](
       token: TokenString,
       expectedType: TokenType,
       maxExp: Long,
       getIss: Payload => String,
       getIat: Payload => Long,
       getExp: Payload => Long,
-      getSub: Payload => UserId,
-  ): F[Option[UserId]] = (for
+      getSub: Payload => A,
+  ): F[Option[A]] = (for
     _ <- OptionT.liftF(logger.debug("Decoding token"))
     claim <- decodeClaim(token, expectedType).toOptionT
     payload <- decode[Payload](claim.toJson).toOption.toOptionT

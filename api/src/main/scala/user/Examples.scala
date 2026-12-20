@@ -14,7 +14,8 @@ import java.util.UUID
 private[user] object Examples:
   val CreateUserRequestExample: CreateUserRequest = CreateUserRequest(
     email = "user@example.com",
-    password = "password",
+    password = "ExamplePassword42!",
+    code = "123456",
   )
 
   val UserInfoExample: UserInfo = UserInfo(

@@ -17,4 +17,5 @@ final case class RefreshTokenPayload(
     sub: UserId,
     exp: Long,
     iat: Long,
+    version: Long,
 )

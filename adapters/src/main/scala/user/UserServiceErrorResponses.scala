@@ -15,6 +15,17 @@ import org.aulune.commons.errors.ErrorStatus
 
 /** Error responses for [[user.UserServiceImpl]]. */
 object UserServiceErrorResponses:
+  val InvalidPassword = ErrorResponse(
+    status = ErrorStatus.InvalidArgument,
+    message = "Use 8 to 128 characters and a non-blank password.",
+    details = ErrorDetails(),
+  )
+  val InvalidCode = ErrorResponse(
+    status = ErrorStatus.InvalidArgument,
+    message = "Check your email and registration code.",
+    details = ErrorDetails(),
+  )
+
   /** The caller tried to access another user's resource. */
   val PermissionDenied: ErrorResponse = ErrorResponse(
     status = ErrorStatus.PermissionDenied,

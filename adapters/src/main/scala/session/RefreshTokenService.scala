@@ -17,7 +17,7 @@ trait RefreshTokenService[F[_]]:
   /** Returns ID of the user whom this refresh token identifies.
    *  @param token token as string.
    */
-  def decodeRefreshToken(token: TokenString): F[Option[UserId]]
+  def decodeRefreshToken(token: TokenString): F[Option[(UserId, Long)]]
 
   /** Generates a refresh token for given user.
    *  @param user user for whom to generate a refresh token.

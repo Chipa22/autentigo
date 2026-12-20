@@ -3,7 +3,7 @@ package org.aulune.authentigo
 
 import adapters.Argon2iPasswordHasher
 import adapters.SmtpEmailSender
-import adapters.TotpVerificationCodeService
+import adapters.RandomVerificationCodeService
 import adapters.session.BasicAuthenticationHandlerImpl
 import adapters.session.JwtTokenService
 import adapters.session.SessionServiceImpl
@@ -68,7 +68,7 @@ object App extends IOApp.Simple:
         accessExpiration = config.services.jwt.accessExpiration,
         refreshExpiration = config.services.jwt.refreshExpiration,
       )
-      codeService = new TotpVerificationCodeService[IO](
+      codeService = new RandomVerificationCodeService[IO](
         config.services.passwordReset.expiration,
       )
       emailSender <- SmtpEmailSender.build[IO](
@@ -77,6 +77,7 @@ object App extends IOApp.Simple:
         username = config.services.smtp.username,
         password = config.services.smtp.password,
         fromAddress = config.services.smtp.fromAddress,
+        requireTls = config.services.smtp.requireTls,
       )
       userService = new UserServiceImpl[IO](
         userRepo,

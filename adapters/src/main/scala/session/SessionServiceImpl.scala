@@ -61,11 +61,12 @@ final class SessionServiceImpl[F[_]: {MonadThrow, Logging.Make}](
       refreshToken: String,
   ): F[Either[ErrorResponse, Session]] = (for
     token <- EitherT.fromOption(TokenString(refreshToken), Unauthenticated)
-    userId <- EitherT.fromOptionF(
+    identityVersion <- EitherT.fromOptionF(
       refreshTokenService.decodeRefreshToken(token),
       Unauthenticated,
     )
-    user <- EitherT.fromOptionF(repo.get(userId), Unauthenticated)
+    user <- EitherT.fromOptionF(repo.get(identityVersion._1), Unauthenticated)
+    _ <- EitherT.cond[F](user.sessionVersion == identityVersion._2, (), Unauthenticated)
     session <- EitherT.right(makeSessionForUser(user))
   yield session).value.handleErrorWith(handleInternal)
 

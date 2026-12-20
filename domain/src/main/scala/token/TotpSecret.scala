@@ -1,7 +1,7 @@
 package org.aulune.authentigo.domain
 package token
 
-/** Secret used to generate and verify [[VerificationCode]]s. */
+/** Legacy database marker rotated with password changes. */
 opaque type TotpSecret <: String = String
 
 

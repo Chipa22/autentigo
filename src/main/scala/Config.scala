@@ -76,6 +76,7 @@ object Config:
         username: String,
         password: String,
         fromAddress: Email,
+        requireTls: Boolean,
     )
 
   given ConfigReader[Host] = ConfigReader.fromString { str =>

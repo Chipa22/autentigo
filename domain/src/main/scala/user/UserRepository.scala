@@ -8,6 +8,10 @@ import token.TotpSecret
  *  @tparam F effect type.
  */
 trait UserRepository[F[_]]:
+  def issue(email: Email, signup: Boolean, digest: String, ttl: Long): F[Boolean]
+  def attemptCode(email: Email, signup: Boolean): F[Option[String]]
+  def consume(email: Email, signup: Boolean, digest: String): F[Boolean]
+
   /** Persist user in repository.
    *  @param user user to persist.
    *  @return user if success, otherwise the violated [[UserConstraint]].

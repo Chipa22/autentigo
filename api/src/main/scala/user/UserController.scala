@@ -83,6 +83,23 @@ final class UserController[F[_]: Functor](
       yield result.leftMap(ErrorStatusCodeMapper.toApiResponse)
     }
 
+  private val requestRegistrationCodeEndpoint = endpoint.post
+    .in(collection + ":requestRegistrationCode")
+    .in(
+      jsonBody[RequestPasswordResetRequest]
+        .description("Email to send the registration code to.")
+        .example(RequestPasswordResetRequestExample),
+    )
+    .out(statusCode(StatusCode.Ok))
+    .errorOut(statusCode.and(jsonBody[ErrorResponse]))
+    .name("RequestRegistrationCode")
+    .summary("Request a registration code be emailed to the given address.")
+    .tag(tag)
+    .serverLogic { request =>
+      for result <- service.requestRegistrationCode(request)
+      yield result.leftMap(ErrorStatusCodeMapper.toApiResponse)
+    }
+
   private val requestPasswordResetEndpoint = endpoint.post
     .in(collection + ":requestPasswordReset")
     .in(
@@ -119,6 +136,7 @@ final class UserController[F[_]: Functor](
 
   /** Returns Tapir endpoints for the `users` resource. */
   def endpoints: List[ServerEndpoint[Any, F]] = List(
+    requestRegistrationCodeEndpoint,
     createUserEndpoint,
     getUserEndpoint,
     requestPasswordResetEndpoint,

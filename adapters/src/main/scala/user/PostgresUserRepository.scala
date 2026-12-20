@@ -76,7 +76,7 @@ private final class PostgresUserRepository[F[_]: MonadCancelThrow](
     }
 
   override def get(id: UserId): F[Option[User]] = sql"""
-      |SELECT id, email, password, totp_secret
+      |SELECT id, email, password, totp_secret, session_version
       |FROM autentigo.users
       |WHERE id = $id""".stripMargin
     .query[SelectResult]
@@ -85,7 +85,7 @@ private final class PostgresUserRepository[F[_]: MonadCancelThrow](
     .transact(transactor)
 
   override def getByEmail(email: Email): F[Option[User]] = sql"""
-    |SELECT id, email, password, totp_secret
+    |SELECT id, email, password, totp_secret, session_version
     |FROM autentigo.users
     |WHERE email = $email""".stripMargin
     .query[SelectResult]
@@ -100,7 +100,7 @@ private final class PostgresUserRepository[F[_]: MonadCancelThrow](
       expectedTotpSecret: TotpSecret,
   ): F[Boolean] = sql"""
       |UPDATE autentigo.users
-      |SET password = $newHashedPassword, totp_secret = $newTotpSecret
+      |SET session_version = session_version + 1, password = $newHashedPassword, totp_secret = $newTotpSecret
       |WHERE id = $id AND totp_secret = $expectedTotpSecret
       |""".stripMargin.update.run
     .transact(transactor)
@@ -111,6 +111,7 @@ private final class PostgresUserRepository[F[_]: MonadCancelThrow](
       Email,
       Option[String],
       TotpSecret,
+      Long,
   )
 
   /** Makes users from given data. */
@@ -119,9 +120,29 @@ private final class PostgresUserRepository[F[_]: MonadCancelThrow](
       email: Email,
       password: Option[String],
       totpSecret: TotpSecret,
+      sessionVersion: Long,
   ) = User.unsafe(
     id = id,
     email = email,
     hashedPassword = password,
     totpSecret = totpSecret,
+    sessionVersion = sessionVersion,
   )
+
+  override def issue(email: Email, signup: Boolean, digest: String, ttl: Long): F[Boolean] =
+    (sql"DELETE FROM autentigo.email_codes WHERE expires <= now()".update.run *>
+      sql"""INSERT INTO autentigo.email_codes(email,registration,digest,expires)
+            VALUES ($email,$signup,$digest,now()+$ttl * interval '1 second')
+            ON CONFLICT(email,registration) DO UPDATE SET
+            digest=excluded.digest, issued=now(), expires=excluded.expires, attempts=0
+            WHERE email_codes.issued <= now()-interval '60 seconds'""".update.run)
+      .transact(transactor).map(_ == 1)
+
+  override def attemptCode(email: Email, signup: Boolean): F[Option[String]] =
+    sql"""UPDATE autentigo.email_codes SET attempts=attempts+1
+          WHERE email=$email AND registration=$signup AND attempts<5 AND expires>now()
+          RETURNING digest""".query[String].option.transact(transactor)
+
+  override def consume(email: Email, signup: Boolean, digest: String): F[Boolean] =
+    sql"""DELETE FROM autentigo.email_codes WHERE email=$email AND registration=$signup
+          AND digest=$digest AND expires>now()""".update.run.transact(transactor).map(_ == 1)
