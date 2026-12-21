@@ -18,8 +18,8 @@ final class AuthServiceSuite extends munit.FunSuite:
   private val email = Email.unsafe("alice@example.com")
   private val initialSecret = TotpSecret.unsafe("initial")
   private val rotated = TotpSecret.unsafe("rotated")
-  private val initial = User.unsafe(id, email, Some("stored"), initialSecret)
-  private val login = CreateSessionRequest.BasicAuthentication(email, "correct")
+  private val initial = User.unsafe(id, email, Some("stored"), initialSecret, 0L)
+  private val login = CreateSessionRequest.BasicAuthentication(email, "correct-password")
   private val reset = ConfirmPasswordResetRequest(email, "012345", "replacement")
   private val expectedSession = Session("issued-access", "issued-id", "issued-refresh")
 
@@ -56,25 +56,41 @@ final class AuthServiceSuite extends munit.FunSuite:
       account match
         case Some(u) if u.id == uid && u.totpSecret == expected =>
           writes += 1
-          account = Some(User.unsafe(uid, u.email, Some(hash), secret))
+          account = Some(User.unsafe(uid, u.email, Some(hash), secret, u.sessionVersion + 1))
           true
         case _ => false
     }
+    private var codes = Map.empty[(Email, Boolean), String]
+    def issue(address: Email, signup: Boolean, digest: String, ttl: Long): IO[Boolean] = IO {
+      codes = codes.updated((address, signup), digest)
+      true
+    }
+    def attemptCode(address: Email, signup: Boolean): IO[Option[String]] =
+      IO(codes.get((address, signup)))
+    def consume(address: Email, signup: Boolean, digest: String): IO[Boolean] = IO {
+      val key = (address, signup)
+      val matches = codes.get(key).contains(digest)
+      if matches then codes = codes.removed(key)
+      matches
+    }
     def hashPassword(password: String): IO[String] = IO {
-      hashes += 1
-      if password == "replacement" then "new-hash" else "stored"
+      if password == "012345" then "code-hash"
+      else
+        hashes += 1
+        if password == "replacement" then "new-hash" else "stored"
     }
     def verifyPassword(password: String, hashed: String): IO[Boolean] =
-      IO.pure((password, hashed) == ("correct", "stored") || (password, hashed) == ("replacement", "new-hash"))
+      IO.pure(Set(("correct-password", "stored"), ("replacement", "new-hash"),
+        ("012345", "code-hash")).contains((password, hashed)))
+    def ttlSeconds: Long = 300L
     def generateSecret: IO[TotpSecret] = IO.pure(rotated)
-    def generateCode(secret: TotpSecret): IO[VerificationCode] = IO.pure(VerificationCode.unsafe("012345"))
-    def verifyCode(secret: TotpSecret, code: VerificationCode): IO[Boolean] =
-      IO.pure(secret == initialSecret && code == "012345")
+    def generateCode: IO[VerificationCode] = IO.pure(VerificationCode.unsafe("012345"))
     def send(to: Email, subject: String, body: String): IO[Unit] = IO {
       messages = messages :+ (to, body)
     }
     def decodeAccessToken(token: TokenString): IO[Option[UserId]] = IO.pure(Option.when(token == "access")(id))
-    def decodeRefreshToken(token: TokenString): IO[Option[UserId]] = IO.pure(Option.when(token == "refresh")(id))
+    def decodeRefreshToken(token: TokenString): IO[Option[(UserId, Long)]] =
+      IO.pure(Option.when(token == "refresh")((id, 0L)))
     private def issue(user: User, value: String): IO[TokenString] = IO {
       tokenRecipients = user.id :: tokenRecipients
       TokenString.unsafe(value)
@@ -86,7 +102,9 @@ final class AuthServiceSuite extends munit.FunSuite:
   test("registration persists a hash and returns the new public profile") {
     val f = new Fixture
     f.account = None
-    val result = f.users.createUser(CreateUserRequest(email, "correct")).unsafeRunSync()
+    assertEquals(f.users.requestRegistrationCode(RequestPasswordResetRequest(email)).unsafeRunSync(), Right(()))
+    assert(f.messages.exists(_._2.contains("012345")))
+    val result = f.users.createUser(CreateUserRequest(email, "012345", "correct-password")).unsafeRunSync()
     val saved = f.account.get
     assertEquals(result, Right(UserInfo(saved.id, email)))
     assertEquals(saved.hashedPassword, Some("stored"))
@@ -94,16 +112,26 @@ final class AuthServiceSuite extends munit.FunSuite:
     assertEquals((f.hashes, f.writes), (1, 1))
   }
 
+  test("registration rejects an incorrect code before hashing the password") {
+    val f = new Fixture
+    f.account = None
+    assertEquals(f.users.requestRegistrationCode(RequestPasswordResetRequest(email)).unsafeRunSync(), Right(()))
+    val request = CreateUserRequest(email, "999999", "correct-password")
+    assertEquals(f.users.createUser(request).unsafeRunSync(), Left(Errors.InvalidCode))
+    assertEquals((f.hashes, f.writes), (0, 0))
+  }
+
   test("invalid email is rejected before hashing or saving") {
     val f = new Fixture
-    val result = f.users.createUser(CreateUserRequest("invalid", "correct")).unsafeRunSync()
+    val result = f.users.createUser(CreateUserRequest("invalid", "012345", "correct-password")).unsafeRunSync()
     assertEquals(result.left.map(_.status), Left(ErrorStatus.InvalidArgument))
     assertEquals((f.hashes, f.writes), (0, 0))
   }
 
   test("duplicate email returns EmailTaken without replacing the existing user") {
     val f = new Fixture
-    assertEquals(f.users.createUser(CreateUserRequest(email, "replacement")).unsafeRunSync(), Left(Errors.EmailTaken))
+    assert(f.issue(email, true, "code-hash", 300L).unsafeRunSync())
+    assertEquals(f.users.createUser(CreateUserRequest(email, "012345", "replacement")).unsafeRunSync(), Left(Errors.EmailTaken))
     assertEquals(f.account, Some(initial))
   }
 
@@ -115,7 +143,7 @@ final class AuthServiceSuite extends munit.FunSuite:
 
   test("unknown user, malformed email and incorrect password yield the same error") {
     val f = new Fixture
-    List(("missing@example.com", "correct"), ("invalid", "correct"), (email, "incorrect")).foreach {
+    List(("missing@example.com", "correct-password"), ("invalid", "correct-password"), (email, "incorrect")).foreach {
       case (address, password) =>
         val input = CreateSessionRequest.BasicAuthentication(address, password)
         assertEquals(f.sessions.createSession(input).unsafeRunSync(), Left(SessionServiceErrorResponses.InvalidCredentials))
@@ -125,7 +153,7 @@ final class AuthServiceSuite extends munit.FunSuite:
 
   test("accounts with no stored password cannot log in with basic authentication") {
     val f = new Fixture
-    f.account = Some(User.unsafe(id, email, None, initialSecret))
+    f.account = Some(User.unsafe(id, email, None, initialSecret, 0L))
     assertEquals(f.sessions.createSession(login).unsafeRunSync(), Left(SessionServiceErrorResponses.InvalidCredentials))
     assert(f.tokenRecipients.isEmpty)
   }
@@ -166,6 +194,7 @@ final class AuthServiceSuite extends munit.FunSuite:
 
   test("invalid reset codes do not hash or write a password") {
     val f = new Fixture
+    assertEquals(f.users.requestPasswordReset(RequestPasswordResetRequest(email)).unsafeRunSync(), Right(()))
     for code <- List("12345", "1234567", "12a456", "999999") do
       assertEquals(f.users.confirmPasswordReset(reset.copy(code = code)).unsafeRunSync(), Left(Errors.InvalidPasswordReset))
     assertEquals((f.hashes, f.writes), (0, 0))
@@ -173,11 +202,13 @@ final class AuthServiceSuite extends munit.FunSuite:
 
   test("successful reset rotates the secret, invalidates the old password and prevents replay") {
     val f = new Fixture
+    assertEquals(f.users.requestPasswordReset(RequestPasswordResetRequest(email)).unsafeRunSync(), Right(()))
     assertEquals(f.users.confirmPasswordReset(reset).unsafeRunSync(), Right(()))
     assertEquals(f.account.flatMap(_.hashedPassword), Some("new-hash"))
     assert(f.account.exists(_.totpSecret == rotated))
     assertEquals(f.users.confirmPasswordReset(reset).unsafeRunSync(), Left(Errors.InvalidPasswordReset))
     assertEquals(f.writes, 1)
+    assertEquals(f.sessions.refreshSession("refresh").unsafeRunSync(), Left(Unauthenticated))
     assertEquals(f.sessions.createSession(login).unsafeRunSync(), Left(SessionServiceErrorResponses.InvalidCredentials))
     val updated = CreateSessionRequest.BasicAuthentication(email, "replacement")
     assertEquals(f.sessions.createSession(updated).unsafeRunSync(), Right(expectedSession))
@@ -186,6 +217,7 @@ final class AuthServiceSuite extends munit.FunSuite:
   test("a concurrent change that prevents the password update is reported as a failed reset") {
     val f = new Fixture:
       override def updatePassword(uid: UserId, hash: String, secret: TotpSecret, expected: TotpSecret) = IO.pure(false)
+    assertEquals(f.users.requestPasswordReset(RequestPasswordResetRequest(email)).unsafeRunSync(), Right(()))
     assertEquals(f.users.confirmPasswordReset(reset).unsafeRunSync(), Left(Errors.InvalidPasswordReset))
     assertEquals(f.account, Some(initial))
   }
